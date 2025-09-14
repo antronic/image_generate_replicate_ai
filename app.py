@@ -64,8 +64,7 @@ def generate_image(type, prompt, base_action_url):
           },
     )
 
-    return output.url
-
+    return output
 
 
 def read_prompts_from_csv(file_path):
@@ -77,14 +76,21 @@ def read_prompts_from_csv(file_path):
 def test_print(input):
     print(input)
 
+def write_to_file(file_path, content):
+    with open(file_path, 'wb') as file:
+        file.write(content)
+
+def get_file_ext(url):
+    return url.split(".")[-1]
 
 process_count = 0
 
 def excecute_task(row):
     global process_count
     process_count += 1
-    print(f"\nProcessing no. {process_count}")
+    print(f"Thread: {process_count}")
 
+    rowId = row['id']
     literal_action = row['literal_action']
     abstract_action = row['abstract_action']
     # Generate prompts for both actions
@@ -95,29 +101,57 @@ def excecute_task(row):
 
     # Call the image generation function with the extracted values
     print("Generating literal action image...")
-    literal_action_url = generate_image("from_base_character", literal_action_prompt, "")
+    literal_action_output = generate_image("from_base_character", literal_action_prompt, "")
     print("Generating abstract action image...")
-    abstract_action_url = generate_image("from_action_character", abstract_action_prompt, literal_action_url)
+    abstract_action_output = generate_image("from_action_character", abstract_action_prompt, literal_action_output.url)
 
     print("-----")
-    print("Literal Action: ", literal_action, " | URL: ", literal_action_url)
-    print("Abstract Action: ", abstract_action, " | URL: ", abstract_action_url)
-    # print(f"Processed: {literal_action}, {abstract_action}")
+    print("Literal Action: ", literal_action, " | URL: ", literal_action_output.url)
+    print("Abstract Action: ", abstract_action, " | URL: ", abstract_action_output.url)
 
-    return (literal_action_url, abstract_action_url)
+    literal_file_ext = get_file_ext(literal_action_output.url)
+    abstract_file_ext = get_file_ext(abstract_action_output.url)
+
+    base_directory = "output/images"
+    os.makedirs(base_directory, exist_ok=True)
+
+    literal_action_filename = f"{base_directory}/{rowId}_{literal_action}.{literal_file_ext}"
+    abstract_action_filename = f"{base_directory}/{rowId}_{abstract_action}.{abstract_file_ext}"
+
+    print("Downloading literal action image...")
+    write_to_file(literal_action_filename, literal_action_output.read())
+    print("Downloading abstract action image...")
+    write_to_file(abstract_action_filename, abstract_action_output.read())
+
+    return {
+        "id": rowId,
+        "literal_action": literal_action,
+        "literal_action_url": literal_action_output.url,
+        "abstract_action": abstract_action,
+        "abstract_action_url": abstract_action_output.url,
+        "literal_action_filename": literal_action_filename,
+        "abstract_action_filename": abstract_action_filename
+    }
 
 tasks = []
 
 if __name__ == "__main__":
-    # generate_image("from_base_character", prompt, "")
-
+    # Prepare tasks from CSV
     data = read_prompts_from_csv("data/sample_data.csv")
     for p in data:
         tasks.append(p)
 
+    results = []
+
+    # Create threads for each task
     with ThreadPoolExecutor(max_workers=100) as executor:
       print("Using ThreadPoolExecutor with max_workers=100")
       print(f"Total tasks to process: {len(tasks)}")
+      # Execute tasks and collect results as they complete
       results = list(executor.map(excecute_task, tasks))
+
+    # Save results to a CSV file
+    df = pd.DataFrame(results, columns=["id", "literal_action", "literal_action_url", "abstract_action", "abstract_action_url", "literal_action_filename", "abstract_action_filename"])
+    df.to_csv("output/output_data.csv", index=False)
 
     print(f"\nCompleted! Processed {len(results)} images.")
